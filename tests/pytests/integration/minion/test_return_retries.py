@@ -61,22 +61,9 @@ def test_publish_retry(salt_master, salt_minion_retry, salt_cli, salt_run_cli):
     assert data[salt_minion_retry.id] is True
 
 
-# Spawns 1 master + 4 minions + a ``salt-cli`` invocation that targets
-# all minions through a slow ``ext_pillar`` (sleep 6 s).  Each child
-# subprocess pays ``coverage.process_startup()`` cost on the onedir,
-# and salt-factories' internal subprocess timeout (~25 s for
-# ``timeout=5``) fires before all 4 minions can return their "Pillar
-# timed out" responses.  Skip subprocess coverage so the subprocesses
-# start fast enough to finish inside the factory timeout window; the
-# parent pytest process is still traced for ``test_return_retries``
-# unit-level coverage.  Debian 11 was the only distro that tripped this
-# on PR 69213 run 26353954732 — other distros' integration zeromq 4
-# passed, confirming runner-load variance + per-subprocess coverage
-# init together pushed it over the edge.
-@pytest.mark.no_subprocess_coverage
-@pytest.mark.slow_test
-@pytest.mark.timeout_unless_on_windows(180)
-def test_pillar_timeout(salt_master_factory, tmp_path):
+@pytest.fixture
+def pillar_timeout_cli(salt_master_factory, tmp_path):
+    """Run the dedicated master and minions outside the test's timeout budget."""
     with salt.utils.files.fopen(tmp_path / "script.py", "w") as fp:
         fp.write('print(\'{"foo": "bar"}\');\n')
 
@@ -137,16 +124,39 @@ def test_pillar_timeout(salt_master_factory, tmp_path):
     with master.started(), minion1.started(), minion2.started(), minion3.started(), minion4.started(), (
         sls_tempfile
     ):
-        with salt.utils.files.fopen(tmp_path / "script.py", "w") as fp:
-            fp.write('import time; time.sleep(6); print(\'{"foo": "bang"}\');\n')
-        proc = cli.run("state.sls", sls_name, minion_tgt="*")
-        # At least one minion should have a Pillar timeout
-        assert proc.returncode == 1
-        minion_timed_out = False
-        # Find the minion that has a Pillar timeout
-        for key in proc.data:
-            if isinstance(proc.data[key], str):
-                if "Pillar timed out" in proc.data[key]:
-                    minion_timed_out = True
-                    break
-        assert minion_timed_out is True
+        yield cli, sls_name
+
+
+# Spawns 1 master + 4 minions + a ``salt-cli`` invocation that targets
+# all minions through a slow ``ext_pillar`` (sleep 6 s).  Each child
+# subprocess pays ``coverage.process_startup()`` cost on the onedir,
+# and salt-factories' internal subprocess timeout (~25 s for
+# ``timeout=5``) fires before all 4 minions can return their "Pillar
+# timed out" responses.  Skip subprocess coverage so the subprocesses
+# start fast enough to finish inside the factory timeout window; the
+# parent pytest process is still traced for ``test_return_retries``
+# unit-level coverage.  Debian 11 was the only distro that tripped this
+# on PR 69213 run 26353954732 — other distros' integration zeromq 4
+# passed, confirming runner-load variance + per-subprocess coverage
+# init together pushed it over the edge.
+@pytest.mark.no_subprocess_coverage
+@pytest.mark.slow_test
+# Starting and stopping five daemons can exhaust 180s on macOS CI even when
+# the assertions pass. Keep their lifecycle in a fixture and time only the test;
+# the pillar request timeout remains 5s and the CLI keeps its own timeout.
+@pytest.mark.timeout(180, func_only=True)
+def test_pillar_timeout(pillar_timeout_cli, tmp_path):
+    cli, sls_name = pillar_timeout_cli
+    with salt.utils.files.fopen(tmp_path / "script.py", "w") as fp:
+        fp.write('import time; time.sleep(6); print(\'{"foo": "bang"}\');\n')
+    proc = cli.run("state.sls", sls_name, minion_tgt="*")
+    # At least one minion should have a Pillar timeout
+    assert proc.returncode == 1
+    minion_timed_out = False
+    # Find the minion that has a Pillar timeout
+    for key in proc.data:
+        if isinstance(proc.data[key], str):
+            if "Pillar timed out" in proc.data[key]:
+                minion_timed_out = True
+                break
+    assert minion_timed_out is True
