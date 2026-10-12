@@ -185,6 +185,7 @@ a return like::
 .. |500| replace:: internal server error
 """
 
+import datetime
 import fnmatch
 import logging
 import time
@@ -247,6 +248,16 @@ def _json_dumps(obj, **kwargs):
     salt.utils.json.import_json(). This ensures that we properly encode any
     strings in the object before we perform the serialization.
     """
+
+    def encode_date(value):
+        # Cached job results can contain scheduler timestamps from config.items.
+        if isinstance(value, (datetime.datetime, datetime.date)):
+            return value.isoformat()
+        raise TypeError(
+            f"Object of type {type(value).__name__} is not JSON serializable"
+        )
+
+    kwargs.setdefault("default", encode_date)
     return salt.utils.json.dumps(obj, _json_module=_json, **kwargs)
 
 

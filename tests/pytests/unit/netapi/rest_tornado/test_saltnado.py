@@ -1,3 +1,5 @@
+import datetime
+
 import pytest
 import tornado
 import tornado.gen
@@ -1132,3 +1134,49 @@ def test_when_min_wait_time_has_not_passed_then_disbatch_should_not_return_expec
 # should affect the regular loop
 # -W. Werner, 2020-11-19
 # <----- TestDisbatchLocal -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    [datetime.datetime(2026, 10, 12, 12, 51, 40), datetime.date(2026, 10, 12)],
+)
+def test_json_dumps_cached_job_dates(timestamp):
+    """Scheduler dates in cached config.items results must serialize as ISO strings."""
+    data = {
+        "return": [
+            {
+                "Result": {
+                    "minion": {
+                        "schedule": {
+                            "__mine_interval": {
+                                "_next_fire_time": timestamp,
+                            }
+                        }
+                    }
+                }
+            }
+        ]
+    }
+    result = saltnado.salt.utils.json.loads(saltnado._json_dumps(data))
+    assert (
+        result["return"][0]["Result"]["minion"]["schedule"]["__mine_interval"][
+            "_next_fire_time"
+        ]
+        == timestamp.isoformat()
+    )
+
+
+def test_json_dumps_preserves_custom_default():
+    """An explicitly supplied serializer retains precedence."""
+    assert (
+        saltnado._json_dumps(
+            datetime.date(2026, 10, 12), default=lambda value: "custom"
+        )
+        == '"custom"'
+    )
+
+
+def test_json_dumps_rejects_unsupported_objects():
+    """Date handling must not silently stringify arbitrary objects."""
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        saltnado._json_dumps(object())
