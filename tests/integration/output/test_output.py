@@ -203,5 +203,7 @@ class OutputReturnTest(ShellCase):
         should be the "nested" output.
         """
         expected = ["minion:", "    True"]
-        ret = self.run_salt('"minion" test.ping --static')
+        # Slow macOS CI runners can exceed 30 seconds for CLI startup and the
+        # minion response; allow both to finish before the helper kills the CLI.
+        ret = self.run_salt('"minion" test.ping --static', timeout=60)
         self.assertEqual(ret, expected)
